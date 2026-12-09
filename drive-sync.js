@@ -31,6 +31,56 @@ window.DriveSync = (() => {
   };
 
   const folderForKind = kind => KIND_FOLDER[kind] || null;
+  const MONTH_NAMES = ["Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno",
+    "Luglio", "Agosto", "Settembre", "Ottobre", "Novembre", "Dicembre"];
+
+  // Data di riferimento del documento: "2026-11-28", timestamp o Date.
+  // Restituisce {year, month, day} oppure null se non è una data valida.
+  function parseReferenceDate(value) {
+    if (typeof value === "string") {
+      const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (match) {
+        const [year, month, day] = match.slice(1).map(Number);
+        const date = new Date(Date.UTC(year, month - 1, day));
+        if (date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 &&
+            date.getUTCDate() === day) return { year, month, day };
+        return null;
+      }
+    }
+    const date = value instanceof Date ? value
+      : typeof value === "number" && value > 0 ? new Date(value) : null;
+    if (!date || !Number.isFinite(date.valueOf())) return null;
+    return { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() };
+  }
+
+  function normalizeReferenceDate(value) {
+    const parts = parseReferenceDate(value);
+    if (!parts) return null;
+    return parts.year + "-" + String(parts.month).padStart(2, "0") + "-" +
+      String(parts.day).padStart(2, "0");
+  }
+
+  // "2026" e "11 - Novembre": il numero davanti tiene i mesi in ordine.
+  function monthParts(value) {
+    const parts = parseReferenceDate(value) || parseReferenceDate(Date.now());
+    return { year: String(parts.year),
+      month: String(parts.month).padStart(2, "0") + " - " + MONTH_NAMES[parts.month - 1],
+      key: parts.year + "-" + String(parts.month).padStart(2, "0") };
+  }
+
+  // Percorso Drive del documento. Le copie complete restano piatte in
+  // "Archivio spese" (regola ultime 3); gli altri documenti vanno in
+  // cartella / anno / mese secondo la data di riferimento. I documenti
+  // già in coda senza data usano la data di accodamento.
+  function folderPathForItem(item, now = Date.now()) {
+    const folderKey = item?.folder || folderForKind(item?.kind);
+    const base = FOLDERS[folderKey];
+    if (!base) return [];
+    if (folderKey === "archive") return [base];
+    const parts = monthParts(parseReferenceDate(item.referenceDate)
+      ? item.referenceDate : item.createdAt ?? now);
+    return [base, parts.year, parts.month];
+  }
   // Anti-intasamento: in "Archivio spese" restano solo le ultime 3 copie
   // complete create dall'app. Le più vecchie vengono cancellate da sole.
   const MAX_COMPLETE_COPIES = 3;
@@ -121,7 +171,9 @@ window.DriveSync = (() => {
 
   function enqueue(item) {
     if (!config || !folderForKind(item.kind) || !item.dedupKey) return false;
-    saveQueue(enqueueItem(queue(), { ...item, folder: folderForKind(item.kind) }));
+    const referenceDate = normalizeReferenceDate(item.referenceDate);
+    saveQueue(enqueueItem(queue(), { ...item,
+      ...(referenceDate ? { referenceDate } : {}), folder: folderForKind(item.kind) }));
     notify();
     void processQueue();
     return true;
@@ -218,6 +270,7 @@ window.DriveSync = (() => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, mimeType: "application/vnd.google-apps.folder",
+        appProperties: { app: "fogli-viaggio", folder: name },
         ...(parentId ? { parents: [parentId] } : {}) })
     });
     return data.id;
@@ -238,6 +291,23 @@ window.DriveSync = (() => {
   function ensureFolders() {
     foldersPromise ||= ensureFoldersOnce().finally(() => { foldersPromise = null; });
     return foldersPromise;
+  }
+
+  // Cartelle anno/mese create solo quando servono e riusate se esistono
+  // già (ricerca per nome dentro la cartella madre, niente doppioni).
+  async function ensureSubfolder(parentId, name) {
+    return await findFolder(name, parentId) || await createFolder(name, parentId);
+  }
+
+  async function ensureFolderForItem(item) {
+    await ensureFolders();
+    const folderKey = item.folder || folderForKind(item.kind);
+    let parentId = folders[folderKey];
+    if (!parentId) throw new Error("Cartella Drive non pronta: tocca Sincronizza ora.");
+    for (const part of folderPathForItem(item).slice(1)) {
+      parentId = await ensureSubfolder(parentId, part);
+    }
+    return parentId;
   }
 
   async function folderExists(id) {
@@ -283,8 +353,7 @@ window.DriveSync = (() => {
   async function upload(item, document) {
     const existing = await alreadyUploaded(item.dedupKey);
     if (existing) return existing;
-    const folderId = folders[item.folder];
-    if (!folderId) throw new Error("Cartella Drive non pronta: tocca Sincronizza ora.");
+    const folderId = await ensureFolderForItem(item);
     // Mai sovrascrivere: se il nome esiste già, carica con un nome univoco.
     const name = uniqueFileName(document.name || item.name || "documento.pdf", await namesInFolder(folderId));
     const metadata = { name, parents: [folderId],
@@ -334,7 +403,7 @@ window.DriveSync = (() => {
           items = items.filter(entry => entry.dedupKey !== item.dedupKey);
           saveQueue(items);
           lastResult = "Ultimo caricamento riuscito: " + (document.name || item.name) +
-            " in «" + FOLDERS[item.folder] + "».";
+            " in «" + folderPathForItem(item).join(" / ") + "».";
           if (item.kind === "backup") {
             // Pulizia anti-intasamento: se fallisce non blocca la coda,
             // viene riprovata alla prossima sincronizzazione.
@@ -401,7 +470,9 @@ window.DriveSync = (() => {
     return processQueue(true);
   }
 
-  return { GOOGLE_CLIENT_ID, FOLDERS, KIND_FOLDER, folderForKind, enqueueItem, retryDelay,
+  return { GOOGLE_CLIENT_ID, FOLDERS, KIND_FOLDER, MONTH_NAMES, folderForKind,
+    parseReferenceDate, normalizeReferenceDate, monthParts, folderPathForItem,
+    enqueueItem, retryDelay,
     MAX_COMPLETE_COPIES, backupsToDelete,
     uniqueFileName, init, enqueue, connect, disconnect, syncNow, processQueue, status,
     queueLength: () => queue().length };

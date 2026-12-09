@@ -28,17 +28,19 @@
 
 ## Archivio e ricerca
 
-In Archivio vedi subito gli **ultimi 10 tour e giornate**, così la schermata resta pulita. I tour più vecchi non vengono cancellati: apri **ARCHIVIO SPESE** e scrivi nella casella grande una data (per esempio 03/11/2026), un cliente, una città, un numero di servizio, un autista o una targa. L’app cerca in tutto l’archivio.
+In Archivio vedi subito gli **ultimi 10 tour e giornate**, raggruppati **per mese** (per esempio «Novembre 2026»): tocca il nome del mese per aprirlo o chiuderlo; il mese più recente è già aperto. I tour più vecchi non vengono cancellati: apri **ARCHIVIO SPESE** per vedere tutto l’archivio, sempre diviso per mese, oppure scrivi nella casella grande una data (per esempio 03/11/2026), un cliente, una città, un numero di servizio, un autista o una targa. L’app cerca in tutto l’archivio e mostra subito i risultati.
 
 ## Google Drive
 
 Se tocchi **Collega Google Drive** e accetti il permesso, l’app crea da sola queste cartelle e salva i documenti da sola, senza altri passaggi:
 
 - **App Spese Viaggio** (cartella principale)
-  - **Fogli di Viaggio**: i PDF originali mandati dall’azienda. Non vengono mai sovrascritti: se arriva un file con lo stesso nome, viene salvato con un nome leggermente diverso.
-  - **Spese**: i fogli compilati, di singola giornata o di tutto il tour.
-  - **Promemoria rimborsi**: i PDF dei rimborsi.
+  - **Fogli di Viaggio**: i PDF originali mandati dall’azienda, divisi per anno e mese, per esempio **2026 → 11 - Novembre**. Non vengono mai sovrascritti: se arriva un file con lo stesso nome, viene salvato con un nome leggermente diverso.
+  - **Spese**: i fogli compilati, divisi per anno e mese come sopra.
+  - **Promemoria rimborsi**: i PDF dei rimborsi, divisi per anno e mese come sopra.
   - **Archivio spese**: la copia completa di tutti i dati. Per non riempire il cloud, in Archivio spese restano solo le **ultime 3 copie complete**: le più vecchie vengono cancellate da sole, senza che tu debba fare niente. I PDF delle giornate, dei tour e dei rimborsi restano tutti, perché sono piccoli. L'app cancella solo le copie complete create da lei: i file che metti tu nelle cartelle non vengono mai toccati.
+
+Le cartelle dell’anno e del mese vengono create da sole quando servono: non devi fare niente. Ogni documento sta in un solo mese, senza doppioni. Esempio: tour dal 28 novembre al 2 dicembre. Il PDF originale dell’azienda va in **Fogli di Viaggio → 2026 → 11 - Novembre**, perché il tour inizia a novembre. I fogli delle singole giornate vanno nel mese della giornata: 28, 29 e 30 novembre in Novembre, 1 e 2 dicembre in Dicembre. Il foglio di tutto il tour e il promemoria rimborsi vanno in **Dicembre**, perché il tour si chiude a dicembre. I file già salvati prima di questa modifica restano dove sono: l’app non li sposta, solo i nuovi salvataggi vanno nelle cartelle per mese.
 
 Senza internet l’app funziona come sempre: i documenti restano in attesa sul telefono e vengono salvati su Drive appena torna la connessione e l’accesso Google è attivo. Il messaggio in Archivio ti dice in parole semplici come stanno le cose, per esempio «Salvato su Google Drive ✓». Con **Salva su Google Drive ora** puoi forzare il salvataggio quando vuoi.
 

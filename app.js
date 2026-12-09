@@ -1,6 +1,6 @@
 "use strict";
 
-const appVersion = "v11.1.1-test";
+const appVersion = "v11.1.3-test";
 const pdf = window.FoglioPDF;
 const serviceFields = window.CampiServizio;
 const tours = window.GestioneTour;
@@ -871,16 +871,57 @@ function queueDrive(item) {
   try { window.DriveSync?.enqueue(item); } catch (error) { console.warn("Coda Drive non aggiornata", error.message); }
 }
 
-function queueDriveRecord(record) {
+// Data che decide la cartella Drive per mese: giornata per i fogli
+// giornalieri, fine tour per tour intero e rimborsi, prima giornata per
+// il PDF originale dell'azienda. Senza data valida si usa il salvataggio.
+function driveValidDate(value) {
+  return typeof value === "string" && isValidDate(value) ? value : null;
+}
+function driveSavedDate(savedAt) {
+  const date = new Date(Number(savedAt) || Date.now());
+  return Number.isFinite(date.valueOf()) ? localISO(date) : today();
+}
+function driveTourEndDate(record, context = []) {
+  const summaryTo = driveValidDate(record.summary?.to) ||
+    driveValidDate(context.find(entry => entry.kind === "tour" &&
+      entry.tourId === record.tourId)?.summary?.to);
+  if (summaryTo) return summaryTo;
+  const days = context.filter(entry => entry.tourId === record.tourId)
+    .map(entry => driveValidDate(entry.state?.fields?.day)).filter(Boolean).sort();
+  return days.at(-1) || driveValidDate(record.state?.fields?.day) ||
+    driveSavedDate(record.savedAt);
+}
+function recordDriveReferenceDate(record, context = []) {
+  if (["tour", "personal", "refunds"].includes(record.kind)) {
+    return driveTourEndDate(record, context);
+  }
+  return driveValidDate(record.state?.fields?.day) ||
+    driveValidDate(record.summary?.from) || driveSavedDate(record.savedAt);
+}
+function sourceDriveReferenceDate(state, context = []) {
+  const name = state?.sourceName || "";
+  const candidates = [
+    driveValidDate(state?.sourceFields?.day),
+    driveValidDate(state?.fields?.day),
+    ...context.filter(entry => entry.state?.source &&
+      (entry.state.sourceName || "") === name)
+      .map(entry => driveValidDate(entry.state.fields?.day))
+  ].filter(Boolean).sort();
+  return candidates[0] || today();
+}
+
+function queueDriveRecord(record, context = []) {
   if (!record) return;
   if (record.blob && record.kind && record.kind !== "preview") {
     queueDrive({ kind: record.kind, recordId: record.id, name: record.name || pdfName(record.kind, record),
+      referenceDate: recordDriveReferenceDate(record, context),
       dedupKey: record.kind + ":" + record.id + ":" + record.savedAt + ":" + record.blob.size });
   }
   const source = record.state?.source;
   if (source) {
     const name = record.state.sourceName || "Foglio-di-viaggio-azienda.pdf";
     queueDrive({ kind: "source", recordId: record.id, name,
+      referenceDate: sourceDriveReferenceDate(record.state, context),
       dedupKey: "source:" + name + ":" + source.size });
   }
 }
@@ -992,9 +1033,10 @@ function setupDrive() {
 
 async function queueAllDriveDocuments() {
   const archive = await read("archive");
-  for (const record of archive) queueDriveRecord(record);
+  for (const record of archive) queueDriveRecord(record, archive);
   if (draft.source) {
     queueDrive({ kind: "source", recordId: draft.id, name: draft.sourceName || "Foglio-di-viaggio-azienda.pdf",
+      referenceDate: sourceDriveReferenceDate(draft, archive),
       dedupKey: "source:" + (draft.sourceName || "") + ":" + draft.source.size });
   }
   queueDriveBackup();
@@ -1045,7 +1087,7 @@ async function regeneratedTourDocuments(archive, tourId, days) {
   const records = [
     { id: company?.id || "tour-" + tourId, kind: "tour", tourId, summary,
       name: pdfName("tour", { summary }), blob: await tourPdf.generate(report), savedAt: Date.now() },
-    { id: personal?.id || "personale-" + tourId, kind: "personal", tourId,
+    { id: personal?.id || "personale-" + tourId, kind: "personal", tourId, summary,
       name: pdfName("personal", { summary }),
       blob: await tourPdf.personalRefunds(report, false, report.days), savedAt: Date.now() }
   ];
@@ -1094,7 +1136,7 @@ async function deleteArchivedDay(record) {
       ? draftWithUpdatedTourTotals(days) : draft;
     await persist(nextDraft, savedDraft, tourDocs.records, [current.id, ...tourDocs.removeIds], true);
     if (nextDraft !== draft) adopt(nextDraft);
-    for (const doc of tourDocs.records) queueDriveRecord(doc);
+    for (const doc of tourDocs.records) queueDriveRecord(doc, tourDocs.records);
     queueDriveBackup();
     await renderArchive();
     show("ok", "Giornata del " + longDate(current.state.fields.day) + " cancellata.");
@@ -1140,7 +1182,7 @@ async function cancelArchivedDay(record) {
     await persist(nextDraft, savedDraft, [updated, ...tourDocs.records], tourDocs.removeIds, true);
     if (nextDraft !== draft) adopt(nextDraft);
     queueDriveRecord(updated);
-    for (const doc of tourDocs.records) queueDriveRecord(doc);
+    for (const doc of tourDocs.records) queueDriveRecord(doc, tourDocs.records);
     await renderArchive();
     show("ok", "Giornata del " + longDate(state.fields.day) + " annullata. Resta nell’archivio, senza conteggi.");
   } catch (error) {
@@ -1226,7 +1268,7 @@ async function finishRewrite() {
     await persist(nextDraft, savedDraft, [updated, ...tourDocs.records], removeIds, true);
     adopt(nextDraft);
     queueDriveRecord(updated);
-    for (const doc of tourDocs.records) queueDriveRecord(doc);
+    for (const doc of tourDocs.records) queueDriveRecord(doc, tourDocs.records);
     queueDriveBackup();
     await renderArchive();
     show("ok", "Giornata corretta e salvata ✓ Il PDF dell’azienda è rimasto conservato.");
@@ -1468,7 +1510,8 @@ function pdfActions(record, summary = null) {
     downloadButton.disabled = true;
     try {
       const stored = await ensureSavedBeforeUse(record);
-      queueDriveRecord(stored?.blob ? stored : record);
+      queueDriveRecord(stored?.blob ? stored : record,
+        summary ? [{ kind: "tour", tourId: record.tourId, summary }] : []);
       download(record.blob, name());
       show("ok", "Documento salvato nell’archivio e scaricamento avviato ✓");
     } catch (error) {
@@ -1482,7 +1525,8 @@ function pdfActions(record, summary = null) {
       shareButton.disabled = true;
       try {
         const stored = await ensureSavedBeforeUse(record);
-        queueDriveRecord(stored?.blob ? stored : record);
+        queueDriveRecord(stored?.blob ? stored : record,
+        summary ? [{ kind: "tour", tourId: record.tourId, summary }] : []);
         await navigator.share({ files: [new File([record.blob], name(), { type: "application/pdf" })] });
         show("ok", "Documento salvato nell’archivio e condiviso ✓");
       } catch (error) {
@@ -1509,54 +1553,70 @@ function archiveGroupTitle(group, entries) {
     (title ? " · " + title : "");
 }
 
+function archiveTourGroupNode(group, entries, openGroup) {
+  const summaryFor = record => entries.find(item => item.kind === "tour" && item.tourId === record.tourId)?.summary;
+  const groupNode = element("li", "", "archive-group");
+  const details = element("details");
+  details.open = openGroup;
+  details.append(element("summary", archiveGroupTitle(group, entries)));
+  const list = element("ul");
+  for (const record of group.records) {
+    const row = element("li");
+    const actions = element("div", "", "archive-actions");
+    if (record.blob) {
+      actions.append(...pdfActions(record, summaryFor(record)));
+      if (record.state) actions.append(button("Vedi dati", () => dayDetails(record)));
+      if (tours.matchesDay(record)) {
+        actions.append(button("Correggi questa giornata", () => rewriteArchivedDay(record)));
+        if (record.state.cancelled) {
+          actions.append(button("Riattiva e correggi", () => rewriteArchivedDay(record, true)));
+        } else {
+          actions.append(button("Annulla questa giornata", () => cancelArchivedDay(record)));
+        }
+        const deleteButton = button("Cancella questa giornata", () => deleteArchivedDay(record));
+        deleteButton.className = "danger";
+        actions.append(deleteButton);
+      }
+      if (record.kind === "tour" && record.summary) {
+        actions.append(button("Vedi riepilogo", () => showTourSummary(record.summary,
+          entries.filter(document => document.tourId === record.tourId && document.blob), false,
+          tours.daysOf(entries, record.tourId))));
+      }
+    } else {
+      actions.append(button("Riprendi bozza", () => resumeDraft(record)));
+      const deleteButton = button("Cancella questa bozza", () => deleteArchivedDraft(record));
+      deleteButton.className = "danger";
+      actions.append(deleteButton);
+    }
+    row.append(element("span", documentLabel(record)), actions);
+    list.append(row);
+  }
+  details.append(list);
+  groupNode.append(details);
+  return groupNode;
+}
+
+// Tour e giornate raggruppati per mese in sezioni espandibili: il mese più
+// recente è aperto, i più vecchi chiusi. In ricerca (openGroups) tutti i mesi
+// con risultati sono aperti, così i risultati si vedono subito.
 function renderArchiveGroups(container, groups, entries, emptyText, openGroups = false) {
   container.replaceChildren();
   if (!groups.length) {
     container.append(element("li", emptyText, "hint"));
     return;
   }
-  const summaryFor = record => entries.find(item => item.kind === "tour" && item.tourId === record.tourId)?.summary;
-  for (const group of groups) {
-    const groupNode = element("li", "", "archive-group");
+  tours.groupArchiveByMonth(groups).forEach((month, index) => {
+    const monthNode = element("li", "", "archive-month");
     const details = element("details");
-    details.open = openGroups;
-    details.append(element("summary", archiveGroupTitle(group, entries)));
-    const list = element("ul");
-    for (const record of group.records) {
-      const row = element("li");
-      const actions = element("div", "", "archive-actions");
-      if (record.blob) {
-        actions.append(...pdfActions(record, summaryFor(record)));
-        if (record.state) actions.append(button("Vedi dati", () => dayDetails(record)));
-        if (tours.matchesDay(record)) {
-          actions.append(button("Correggi questa giornata", () => rewriteArchivedDay(record)));
-          if (record.state.cancelled) {
-            actions.append(button("Riattiva e correggi", () => rewriteArchivedDay(record, true)));
-          } else {
-            actions.append(button("Annulla questa giornata", () => cancelArchivedDay(record)));
-          }
-          const deleteButton = button("Cancella questa giornata", () => deleteArchivedDay(record));
-          deleteButton.className = "danger";
-          actions.append(deleteButton);
-        }
-        if (record.kind === "tour" && record.summary) {
-          actions.append(button("Vedi riepilogo", () => showTourSummary(record.summary,
-            entries.filter(document => document.tourId === record.tourId && document.blob), false,
-            tours.daysOf(entries, record.tourId))));
-        }
-      } else {
-        actions.append(button("Riprendi bozza", () => resumeDraft(record)));
-        const deleteButton = button("Cancella questa bozza", () => deleteArchivedDraft(record));
-        deleteButton.className = "danger";
-        actions.append(deleteButton);
-      }
-      row.append(element("span", documentLabel(record)), actions);
-      list.append(row);
-    }
+    details.open = openGroups || index === 0;
+    details.append(element("summary", month.label + " · " + month.count +
+      (month.count === 1 ? " tour o giornata" : " tour o giornate")));
+    const list = element("ul", "", "archive-month-groups");
+    for (const group of month.groups) list.append(archiveTourGroupNode(group, entries, openGroups));
     details.append(list);
-    groupNode.append(details);
-    container.append(groupNode);
-  }
+    monthNode.append(details);
+    container.append(monthNode);
+  });
 }
 
 async function renderArchive() {
@@ -1575,11 +1635,14 @@ async function renderArchive() {
     : groups.length ? "Qui vedi tutto: " + groups.length + (groups.length === 1 ? " tour o giornata." : " tour o giornate.")
     : "";
   const query = byId("archive-search").value;
-  const results = tours.searchArchiveGroups(entries, query);
+  const searching = Boolean(query.trim());
+  // Senza ricerca, ARCHIVIO SPESE mostra tutto l'archivio raggruppato per
+  // mese; con la ricerca mostra solo i risultati, già aperti.
+  const results = searching ? tours.searchArchiveGroups(entries, query) : groups;
   renderArchiveGroups(byId("archive-search-results"), results, entries,
-    query.trim() ? "Non ho trovato niente con queste parole. Prova con la data, il cliente o la città."
-      : "Scrivi qui sopra una data, un cliente, una città o un numero di servizio: cerco in tutto l’archivio, anche nei tour più vecchi.",
-    Boolean(query.trim()));
+    searching ? "Non ho trovato niente con queste parole. Prova con la data, il cliente o la città."
+      : "Non c’è ancora niente in archivio. Le giornate chiuse compariranno qui.",
+    searching);
 }
 
 function documentLabel(record) {
@@ -1801,7 +1864,7 @@ async function closeOrPreview(mode) {
       name: pdfName("tour", { summary }), blob: await tourPdf.generate(report), savedAt: Date.now()
     };
     const personal = {
-      id: "personale-" + state.tourId, kind: "personal", tourId: state.tourId,
+      id: "personale-" + state.tourId, kind: "personal", tourId: state.tourId, summary,
       name: pdfName("personal", { summary }), blob: await tourPdf.personalRefunds(report, provisional, report.days),
       savedAt: Date.now()
     };
@@ -1813,7 +1876,7 @@ async function closeOrPreview(mode) {
     const next = { ...newDraft(state.fields), lastTourId: state.tourId };
     await persist(next, savedDraft, documents, previewId(state));
     adopt(next);
-    for (const doc of documents) queueDriveRecord(doc);
+    for (const doc of documents) queueDriveRecord(doc, documents);
     queueDriveBackup();
     await renderArchive();
     show("ok", "Tour finito ✓ I documenti sono salvati nell’archivio.");
@@ -2007,6 +2070,7 @@ async function importSource(event) {
     await persist(next, savedDraft);
     adopt(next);
     queueDrive({ kind: "source", recordId: next.id, name: next.sourceName,
+      referenceDate: sourceDriveReferenceDate(next),
       dedupKey: "source:" + next.sourceName + ":" + next.source.size });
     const count = Object.keys(suggested).length - (replace ? 0 : conflicts.length);
     show(sourceUnrecognized ? "error" : "ok", sourceUnrecognized

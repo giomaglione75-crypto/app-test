@@ -174,6 +174,60 @@ window.GestioneTour = (() => {
 
   const recentArchiveGroups = (records, limit = 10) => archiveGroups(records).slice(0, limit);
 
+  const monthNames = ["Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno",
+    "Luglio", "Agosto", "Settembre", "Ottobre", "Novembre", "Dicembre"];
+
+  function validIsoDate(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ""));
+    if (!match) return null;
+    const [, year, month, day] = match.map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day ? match[0] : null;
+  }
+
+  // Mese di riferimento di un tour/giornata: inizio tour o prima giornata
+  // quando disponibili, altrimenti data di salvataggio. Null se manca tutto.
+  function archiveGroupMonth(group) {
+    const records = group?.records || [];
+    const summaryFrom = records.map(record => validIsoDate(record.summary?.from))
+      .filter(Boolean).sort()[0];
+    const firstDay = records.map(record => validIsoDate(record.state?.fields?.day))
+      .filter(Boolean).sort()[0];
+    const reference = summaryFrom || firstDay;
+    if (reference) return reference.slice(0, 7);
+    const savedAt = Math.max(group?.savedAt || 0,
+      ...records.map(record => Number(record.savedAt) || 0));
+    if (!Number.isFinite(savedAt) || savedAt <= 0) return null;
+    const saved = new Date(savedAt);
+    if (!Number.isFinite(saved.valueOf())) return null;
+    return saved.getFullYear() + "-" + String(saved.getMonth() + 1).padStart(2, "0");
+  }
+
+  // Raggruppa i gruppi tour/giornata per mese, dal più recente al più
+  // vecchio, conservando l'ordine ricevuto dentro ogni mese. I gruppi senza
+  // data valida vanno in fondo, in "Senza data". Non modifica i dati.
+  function groupArchiveByMonth(groups) {
+    const months = new Map();
+    for (const group of groups || []) {
+      const key = archiveGroupMonth(group);
+      if (!months.has(key)) {
+        const label = key
+          ? monthNames[Number(key.slice(5, 7)) - 1] + " " + key.slice(0, 4)
+          : "Senza data";
+        months.set(key, { key, label, groups: [], count: 0 });
+      }
+      const month = months.get(key);
+      month.groups.push(group);
+      month.count = month.groups.length;
+    }
+    return [...months.values()].sort((a, b) => {
+      if (!a.key) return 1;
+      if (!b.key) return -1;
+      return b.key.localeCompare(a.key);
+    });
+  }
+
   function searchArchiveGroups(records, query) {
     const terms = normalizeText(query).split(" ").filter(Boolean);
     if (!terms.length) return [];
@@ -185,5 +239,5 @@ window.GestioneTour = (() => {
 
   return { daysOf, matchesDay, totalForDay, migrate, report, currentLeg, legsOf, kilometers, legKilometers,
     sumKilometers, vehicleLabel, isCancelled, archiveGroups, recentArchiveGroups, searchArchiveGroups,
-    recordSearchText, normalizeText };
+    archiveGroupMonth, groupArchiveByMonth, recordSearchText, normalizeText };
 })();
