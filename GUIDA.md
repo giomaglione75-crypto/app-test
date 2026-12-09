@@ -38,7 +38,7 @@ Se tocchi **Collega Google Drive** e accetti il permesso, l’app crea da sola q
   - **Fogli di Viaggio**: i PDF originali mandati dall’azienda. Non vengono mai sovrascritti: se arriva un file con lo stesso nome, viene salvato con un nome leggermente diverso.
   - **Spese**: i fogli compilati, di singola giornata o di tutto il tour.
   - **Promemoria rimborsi**: i PDF dei rimborsi.
-  - **Archivio spese**: la copia completa di tutti i dati.
+  - **Archivio spese**: la copia completa di tutti i dati. Per non riempire il cloud, in Archivio spese restano solo le **ultime 3 copie complete**: le più vecchie vengono cancellate da sole, senza che tu debba fare niente. I PDF delle giornate, dei tour e dei rimborsi restano tutti, perché sono piccoli. L'app cancella solo le copie complete create da lei: i file che metti tu nelle cartelle non vengono mai toccati.
 
 Senza internet l’app funziona come sempre: i documenti restano in attesa sul telefono e vengono salvati su Drive appena torna la connessione e l’accesso Google è attivo. Il messaggio in Archivio ti dice in parole semplici come stanno le cose, per esempio «Salvato su Google Drive ✓». Con **Salva su Google Drive ora** puoi forzare il salvataggio quando vuoi.
 

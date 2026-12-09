@@ -10,7 +10,7 @@
  * al sicuro in una pagina web.
  */
 window.DriveSync = (() => {
-  const GOOGLE_CLIENT_ID = "";
+  const GOOGLE_CLIENT_ID = "1044073760104-m12soactof4ij2i9d4eb01dc2khgvkmn.apps.googleusercontent.com";
   const SCOPE = "https://www.googleapis.com/auth/drive.file";
   const GIS_SRC = "https://accounts.google.com/gsi/client";
   const FOLDERS = {
@@ -31,6 +31,19 @@ window.DriveSync = (() => {
   };
 
   const folderForKind = kind => KIND_FOLDER[kind] || null;
+  // Anti-intasamento: in "Archivio spese" restano solo le ultime 3 copie
+  // complete create dall'app. Le più vecchie vengono cancellate da sole.
+  const MAX_COMPLETE_COPIES = 3;
+
+  // Sceglie le copie complete da cancellare: solo file creati dall'app
+  // (appProperties app/kind), mai file dell'utente o PDF. Tiene le più recenti.
+  function backupsToDelete(files, keep = MAX_COMPLETE_COPIES) {
+    return (files || [])
+      .filter(file => file.appProperties?.app === "fogli-viaggio" &&
+        file.appProperties?.kind === "backup")
+      .sort((a, b) => String(b.createdTime || "").localeCompare(String(a.createdTime || "")))
+      .slice(Math.max(0, keep));
+  }
   const retryDelay = attempts => Math.min(30 * 60_000, 30_000 * 2 ** Math.max(0, attempts - 1));
 
   function enqueueItem(queue, item) {
@@ -246,6 +259,27 @@ window.DriveSync = (() => {
     return (data.files || []).map(file => file.name);
   }
 
+  async function pruneOldBackups() {
+    const folderId = folders.archive;
+    if (!folderId) return 0;
+    const query = "'" + folderId + "' in parents and trashed = false" +
+      " and appProperties has { key='app' and value='fogli-viaggio' }" +
+      " and appProperties has { key='kind' and value='backup' }";
+    const data = await api("files?q=" + encodeURIComponent(query) +
+      "&fields=files(id,name,createdTime,appProperties)&orderBy=createdTime desc&pageSize=1000");
+    const old = backupsToDelete(data.files || []);
+    let deleted = 0;
+    let failure = null;
+    for (const file of old) {
+      try {
+        await api("files/" + encodeURIComponent(file.id), { method: "DELETE" });
+        deleted++;
+      } catch (error) { failure ||= error; }
+    }
+    if (failure) throw failure;
+    return deleted;
+  }
+
   async function upload(item, document) {
     const existing = await alreadyUploaded(item.dedupKey);
     if (existing) return existing;
@@ -281,6 +315,7 @@ window.DriveSync = (() => {
   async function processQueueOnce(manual = false) {
     if (!config || processing || !connected() || !navigator.onLine) { notify(); return status(); }
     processing = true;
+    const pruneWasPending = storage.get("prunePending", false) === true;
     try {
       await ensureFolders();
       let items = queue();
@@ -300,6 +335,19 @@ window.DriveSync = (() => {
           saveQueue(items);
           lastResult = "Ultimo caricamento riuscito: " + (document.name || item.name) +
             " in «" + FOLDERS[item.folder] + "».";
+          if (item.kind === "backup") {
+            // Pulizia anti-intasamento: se fallisce non blocca la coda,
+            // viene riprovata alla prossima sincronizzazione.
+            try {
+              const removed = await pruneOldBackups();
+              storage.set("prunePending", false);
+              if (removed) lastResult += " Copie complete vecchie cancellate da sole: " + removed + ".";
+            } catch {
+              storage.set("prunePending", true);
+              lastResult = "Copia completa salvata su Google Drive ✓ " +
+                "La pulizia delle copie vecchie non è riuscita: riproverò da solo, non devi fare niente.";
+            }
+          }
         } catch (error) {
           const attempts = (item.attempts || 0) + 1;
           items = items.map(entry => entry.dedupKey === item.dedupKey
@@ -310,6 +358,15 @@ window.DriveSync = (() => {
           if (!connected()) break;
         }
         notify();
+      }
+      if (pruneWasPending && storage.get("prunePending", false) === true && connected()) {
+        try {
+          const removed = await pruneOldBackups();
+          storage.set("prunePending", false);
+          if (removed) lastResult = "Pulizia fatta: copie complete vecchie cancellate da sole: " + removed + ".";
+        } catch {
+          lastResult = "La pulizia delle copie complete vecchie non è riuscita: riproverò da solo, non devi fare niente.";
+        }
       }
       if (!queue().length && lastResult.startsWith("Ultimo")) {
         lastResult += " Coda vuota.";
@@ -345,6 +402,7 @@ window.DriveSync = (() => {
   }
 
   return { GOOGLE_CLIENT_ID, FOLDERS, KIND_FOLDER, folderForKind, enqueueItem, retryDelay,
+    MAX_COMPLETE_COPIES, backupsToDelete,
     uniqueFileName, init, enqueue, connect, disconnect, syncNow, processQueue, status,
     queueLength: () => queue().length };
 })();

@@ -1,6 +1,6 @@
 "use strict";
 
-const appVersion = "v11.1-test";
+const appVersion = "v11.1.1-test";
 const pdf = window.FoglioPDF;
 const serviceFields = window.CampiServizio;
 const tours = window.GestioneTour;
