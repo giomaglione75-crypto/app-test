@@ -1,0 +1,15 @@
+{
+  "id": "/app-test/",
+  "name": "Fogli di viaggio TEST",
+  "short_name": "Fogli TEST",
+  "lang": "it",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#070d20",
+  "theme_color": "#070d20",
+  "icons": [
+    { "src": "https://giomaglione75-crypto.github.io/app-spese-viaggio/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "https://giomaglione75-crypto.github.io/app-spese-viaggio/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
