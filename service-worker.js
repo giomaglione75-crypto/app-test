@@ -2,12 +2,13 @@
 
 const home = new URL("./", self.location);
 const prefix = "fogli-viaggio-pdf:" + home.pathname + ":";
-const version = "v11.0";
+const version = "v11.1-test";
 const cacheName = prefix + version;
 const indexPath = new URL("index.html", home).pathname;
 const assets = new Set([
   "./", "style.css", "app.js", "pdf-servizio.js", "pdf-fields.js", "pdf-lib.min.js",
   "gestione-tour.js", "pdf-impaginazione.js", "pdf-resoconto.js", "pdf-tour.js",
+  "installazione.js", "drive-sync.js",
   "manifest.webmanifest", "https://giomaglione75-crypto.github.io/app-spese-viaggio/icon-192.png", "https://giomaglione75-crypto.github.io/app-spese-viaggio/icon-512.png", "https://giomaglione75-crypto.github.io/app-spese-viaggio/favicon.ico", "https://giomaglione75-crypto.github.io/app-spese-viaggio/apple-touch-icon.png", "https://giomaglione75-crypto.github.io/app-spese-viaggio/logo-modello.png"
 ].map(file => new URL(file, home).href));
 

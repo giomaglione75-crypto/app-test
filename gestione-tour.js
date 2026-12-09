@@ -6,6 +6,8 @@ window.GestioneTour = (() => {
       a.state.fields.day.localeCompare(b.state.fields.day) || a.savedAt - b.savedAt);
   }
 
+  const isCancelled = state => state?.cancelled === true;
+
   function matchesDay(record) {
     return Boolean(record.blob && record.state && (!record.kind || record.kind === "day"));
   }
@@ -42,11 +44,13 @@ window.GestioneTour = (() => {
   const sumKilometers = legs => legs.reduce((sum, leg) => sum + (legKilometers(leg) ?? 0), 0);
 
   function kilometers(state) {
+    if (isCancelled(state)) return 0;
     const legs = legsOf(state);
     return legs.some(leg => legKilometers(leg) === null) ? null : sumKilometers(legs);
   }
 
   function totalForDay(state, legacyRounding = false) {
+    if (isCancelled(state)) return { km: 0, cents: 0 };
     return {
       km: kilometers(state),
       cents: window.FoglioPDF.expenseSummary(window.FoglioPDF.expenses(state, legacyRounding)).total
@@ -110,28 +114,76 @@ window.GestioneTour = (() => {
   function report(records) {
     const pdf = window.FoglioPDF;
     const days = ordered(records).map(record => {
-      const entries = pdf.expenses(record.state);
+      const cancelled = isCancelled(record.state);
+      const entries = cancelled ? [] : pdf.expenses(record.state);
       const legs = legsOf(record.state);
-      return { ...record, entries, legs, km: kilometers(record.state), total: pdf.expenseSummary(entries) };
+      return { ...record, cancelled, entries, legs, km: cancelled ? 0 : kilometers(record.state),
+        total: pdf.expenseSummary(entries) };
     });
-    const entries = days.flatMap(day => day.entries);
+    const active = days.filter(day => !day.cancelled);
+    const entries = active.flatMap(day => day.entries);
     const total = pdf.expenseSummary(entries);
     const categories = Object.entries(total.byCategory);
-    const identities = key => [...new Set(days.map(day => day.state.fields[key]).filter(Boolean))];
+    const identityDays = active.length ? active : days;
+    const identities = key => [...new Set(identityDays.map(day => day.state.fields[key]).filter(Boolean))];
     return {
       days, total, categories,
-      km: days.reduce((result, day) => result + sumKilometers(day.legs), 0),
-      incompleteKm: days.some(day => day.km === null),
+      km: active.reduce((result, day) => result + sumKilometers(day.legs), 0),
+      incompleteKm: active.some(day => day.km === null),
       from: days[0]?.state.fields.day,
       to: days.at(-1)?.state.fields.day,
       services: identities("serviceNo"), codes: identities("serviceCode"), clients: identities("client"),
       drivers: [...new Set([...identities("driver"), ...identities("secondDriver")])],
-      vehicles: [...new Set(days.flatMap(day => day.legs.map(vehicleLabel)).filter(Boolean))]
+      vehicles: [...new Set(identityDays.flatMap(day => day.legs.map(vehicleLabel)).filter(Boolean))]
     };
   }
 
   const vehicleLabel = leg => [leg.bus, leg.plate].filter(Boolean).join(" / ");
 
+  const normalizeText = value => String(value || "").normalize("NFKD").replace(/\p{M}/gu, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+  function recordSearchText(record) {
+    const state = record.state;
+    const fields = state?.fields || {};
+    const summary = record.summary || {};
+    const legs = state ? legsOf(state) : [];
+    return normalizeText([
+      record.name, record.kind, fields.day, fields.day?.split("-").reverse().join("/"),
+      fields.client, fields.serviceNo, fields.serviceCode, fields.trip, fields.departure,
+      fields.destination, fields.driver, fields.secondDriver, fields.bus, fields.plate,
+      state?.sourceName, isCancelled(state) ? "annullata annullato" : "",
+      summary.from, summary.to, ...(summary.clients || []), ...(summary.services || []),
+      ...(summary.codes || []), ...(summary.drivers || []), ...(summary.vehicles || []),
+      ...(summary.references || []), ...legs.flatMap(leg => [leg.departure, leg.destination, leg.bus, leg.plate])
+    ].filter(Boolean).join(" "));
+  }
+
+  function archiveGroups(records) {
+    const groups = new Map();
+    for (const record of records) {
+      const tourId = record.tourId || record.state?.tourId || record.id;
+      if (!groups.has(tourId)) groups.set(tourId, { tourId, records: [], savedAt: 0 });
+      const group = groups.get(tourId);
+      group.records.push(record);
+      group.savedAt = Math.max(group.savedAt, record.savedAt || 0);
+    }
+    for (const group of groups.values()) group.records.sort((a, b) => b.savedAt - a.savedAt);
+    return [...groups.values()].sort((a, b) => b.savedAt - a.savedAt);
+  }
+
+  const recentArchiveGroups = (records, limit = 10) => archiveGroups(records).slice(0, limit);
+
+  function searchArchiveGroups(records, query) {
+    const terms = normalizeText(query).split(" ").filter(Boolean);
+    if (!terms.length) return [];
+    return archiveGroups(records).filter(group => {
+      const text = group.records.map(recordSearchText).join(" ");
+      return terms.every(term => text.includes(term));
+    });
+  }
+
   return { daysOf, matchesDay, totalForDay, migrate, report, currentLeg, legsOf, kilometers, legKilometers,
-    sumKilometers, vehicleLabel };
+    sumKilometers, vehicleLabel, isCancelled, archiveGroups, recentArchiveGroups, searchArchiveGroups,
+    recordSearchText, normalizeText };
 })();

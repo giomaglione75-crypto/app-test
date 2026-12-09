@@ -19,7 +19,8 @@ window.PdfTour = (() => {
     writer.form([["Periodo", dates(summary.from, summary.to) + (provisional ? "  ·  Situazione provvisoria" : ""), 507]]);
     writer.gap(12);
     for (const [category, subtotal] of summary.categories) {
-      const entries = days.flatMap(day => day.entries.filter(entry => entry.reimbursable && entry.label === category)
+      const entries = days.filter(day => !day.cancelled && !day.state?.cancelled)
+        .flatMap(day => day.entries.filter(entry => entry.reimbursable && entry.label === category)
         .map(entry => [service.date(day.state.fields.day), entry.description, cash(entry.cents)]));
       if (!entries.length) continue;
       writer.ensure(49);
@@ -41,9 +42,10 @@ window.PdfTour = (() => {
     const states = days.map(day => day.state);
     const first = states[0].fields;
     const last = states.at(-1).fields;
-    const legs = days.flatMap(day => day.legs);
-    const firstLeg = legs[0];
-    const lastLeg = legs.at(-1);
+    const activeDays = days.filter(day => !day.cancelled);
+    const legs = (activeDays.length ? activeDays : days).flatMap(day => day.legs);
+    const firstLeg = legs[0] || { kmStart: "", kmEnd: "" };
+    const lastLeg = legs.at(-1) || firstLeg;
     const showVehicle = report.vehicles.length > 1;
     const reading = (leg, key) => {
       const value = km(leg[key]);
@@ -80,6 +82,12 @@ window.PdfTour = (() => {
     const rows = [];
     let previousVehicle = "";
     for (const day of days) {
+      if (day.cancelled) {
+        const row = [service.date(day.state.fields.day), "GIORNATA ANNULLATA", "", "", "0"];
+        if (showVehicle) row.push("");
+        rows.push({ cells: row, bold: true });
+        continue;
+      }
       for (const [index, leg] of day.legs.entries()) {
         const vehicle = tours.vehicleLabel(leg);
         const route = leg.departure || leg.destination ? leg.departure + "-" + leg.destination : "";
@@ -139,6 +147,7 @@ window.PdfTour = (() => {
   }
 
   function tripFooter(writer, days) {
+    days = days.filter(day => !day.cancelled);
     const amounts = key => days.filter(day => present(day.state.fields[key])).map(day => {
       const { fields } = day.state;
       return service.date(fields.day) + "  " + cash(number(fields[key]));
@@ -222,7 +231,7 @@ window.PdfTour = (() => {
           { mimeType: "application/pdf", description: "Documento di servizio originale" });
       }
     }
-    await layout.writeReceipts(writer.pdf, days.map(day => day.state));
+    await layout.writeReceipts(writer.pdf, days.filter(day => !day.cancelled).map(day => day.state));
     return layout.blob(writer.pdf);
   }
 

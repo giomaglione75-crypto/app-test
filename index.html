@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="application-version" content="v11.0">
+  <meta name="application-version" content="v11.1-test">
   <meta name="theme-color" content="#070d20">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Fogli TEST">
@@ -20,6 +20,8 @@
   <script defer src="pdf-impaginazione.js"></script>
   <script defer src="pdf-resoconto.js"></script>
   <script defer src="pdf-tour.js"></script>
+  <script defer src="installazione.js"></script>
+  <script defer src="drive-sync.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -34,9 +36,19 @@
     <div class="draft-bar">
       <div><p id="tour-status" role="status">Apertura dell’app…</p>
         <p id="draft-status" class="hint" role="status"></p></div>
-      <a href="#strumenti" class="tools-link">Archivio e backup</a>
+      <a href="#strumenti" class="tools-link">Archivio</a>
     </div>
     <p id="preview-label" class="hint" hidden>Versione di prova · Dati separati dall’app ufficiale</p>
+    <section id="install-banner" class="install-banner" hidden aria-label="Installa l’app">
+      <h2 id="install-banner-title">Installa l’app sul telefono</h2>
+      <p id="install-banner-text"></p>
+      <div class="button-row">
+        <button type="button" id="install-banner-button" class="primary big-button">Mostrami come fare</button>
+        <button type="button" id="install-banner-close" class="big-button">Non ora</button>
+      </div>
+    </section>
+    <p id="cancelled-banner" class="cancelled-banner" hidden>GIORNATA ANNULLATA · Non serve inserire chilometri o destinazioni e non verrà conteggiata.</p>
+    <p id="rewrite-banner" class="rewrite-banner" hidden>Stai correggendo una giornata già salvata. Il PDF dell’azienda e i dati già compilati restano. Quando hai finito, tocca «Salva giornata corretta» in fondo.</p>
     <p id="status" role="status" aria-live="polite"></p>
     <section id="update-notice" hidden aria-label="Aggiornamento disponibile">
       <p id="update-notice-text" role="status">È disponibile un aggiornamento.</p>
@@ -113,26 +125,49 @@
       </section>
 
       <div class="actions" data-resume-section="chiusura">
-        <button type="button" id="preview">Genera PDF giornaliero</button>
+        <button type="button" id="preview" class="big-button">Genera PDF giornaliero</button>
         <div class="action-pair">
-          <button type="button" id="next-day" class="primary">Giorno successivo</button>
-          <button type="button" id="end-tour" class="danger">Fine tour</button>
+          <button type="button" id="next-day" class="primary big-button">Giorno successivo</button>
+          <button type="button" id="end-tour" class="big-button">Fine tour</button>
+        </div>
+        <button type="button" id="save-rewrite" class="primary big-button" hidden>Salva giornata corretta</button>
+        <button type="button" id="abort-rewrite" class="big-button" hidden>Annulla la correzione</button>
+        <div class="day-actions">
+          <button type="button" id="cancel-day" class="big-button">Annulla questa giornata</button>
+          <button type="button" id="delete-current-day" class="danger big-button">Cancella questa giornata</button>
         </div>
         <p id="action-status" class="hint" aria-hidden="true"></p>
       </div>
     </form>
 
     <section data-resume-section="archivio" id="strumenti">
-      <h2>Archivio e backup</h2>
+      <h2>Archivio</h2>
       <div id="latest-document" class="latest"></div>
-      <details>
-        <summary>Archivio completo</summary>
-        <ul id="archive"></ul>
+      <h3>Ultimi 10 tour e giornate</h3>
+      <p id="archive-count" class="hint"></p>
+      <ul id="archive"></ul>
+      <details id="archivio-spese">
+        <summary>ARCHIVIO SPESE · Cerca tutto, anche i tour vecchi</summary>
+        <label class="archive-search-label">Cerca una giornata
+          <input id="archive-search" type="search" inputmode="search" autocomplete="off"
+            placeholder="Cerca una giornata (data, cliente, città…)">
+        </label>
+        <ul id="archive-search-results"></ul>
       </details>
+      <div class="drive-box">
+        <h3>Google Drive</h3>
+        <p id="drive-status" role="status">Controllo Google Drive…</p>
+        <div class="button-row">
+          <button type="button" id="drive-connect" class="primary big-button">Collega Google Drive</button>
+          <button type="button" id="drive-sync-now" class="big-button">Salva su Google Drive ora</button>
+          <button type="button" id="drive-disconnect" class="big-button" hidden>Scollega Google Drive</button>
+        </div>
+        <p class="hint">Se colleghi Google Drive, l’app salva i documenti da sola nelle cartelle giuste. Senza internet, li salva appena torna la connessione.</p>
+      </div>
       <p id="storage-status" class="hint" role="status"></p>
       <div class="backup-actions button-row">
-        <button type="button" id="export-backup">Esporta backup</button>
-        <label for="import-backup" class="download file-button">Ripristina backup<input id="import-backup" type="file" accept="application/json,.json"></label>
+        <button type="button" id="export-backup" class="big-button">Scarica copia completa</button>
+        <label for="import-backup" class="download file-button big-button">Recupera una copia<input id="import-backup" type="file" accept="application/json,.json"></label>
       </div>
       <details class="settings">
         <summary>Impostazioni e altri PDF</summary>
@@ -142,8 +177,18 @@
           <button id="install-app" type="button">Installa app</button>
           <button id="update-check" type="button">Verifica aggiornamenti</button>
         </div>
-        <p class="hint">Versione in uso <span id="app-version">v11.0</span></p>
+        <p class="hint">Versione in uso <span id="app-version">v11.1-test</span></p>
         <p class="hint" id="update-status" role="status"></p>
+        <details class="advanced-settings">
+          <summary>Impostazioni per Giovanni</summary>
+          <p class="hint">Questa parte serve una sola volta per attivare Google Drive. I colleghi non devono toccarla.</p>
+          <label>Client ID Google
+            <input id="drive-client-id" type="text" autocomplete="off" spellcheck="false"
+              placeholder="Incolla qui il Client ID">
+          </label>
+          <button type="button" id="drive-save-client-id" class="big-button">Salva impostazione Drive</button>
+          <p class="hint" id="drive-detail" role="status"></p>
+        </details>
       </details>
     </section>
   </main>
